@@ -4,6 +4,9 @@
 
 A data storytelling project examining whether historical number frequencies persist across time and how recognizable patterns arise in random drawings. The purpose is statistical literacy, not betting advice.
 
+
+**[Read the full case study](https://svhorton27.github.io/github-portfolio/lumo-test/lumo/lottery-probability.html)**
+
 ## Key findings
 
 - 17,472 historical drawings across three games (1987–April 2024).
@@ -22,7 +25,7 @@ A data storytelling project examining whether historical number frequencies pers
 5. Split the comparison at March 1, 2021 and calculate earlier-to-later Pearson correlations.
 6. Communicate findings through a six-visual Power BI infographic, including a Deneb custom visual.
 
-## Project files
+## Explore the source code and deliverables
 
 - [Quarto case study](analysis/lottery-probability.qmd)
 - [R Markdown analysis](analysis/lottery-analysis.Rmd)
@@ -30,23 +33,17 @@ A data storytelling project examining whether historical number frequencies pers
 - [Exploratory R script](analysis/Descriptive.R)
 - [Original Power BI report](power-bi/lottery-report.pbix)
 - [Infographic PDF](deliverables/infographic.pdf)
-- [Data source instructions](data/README.md)
+- [Data documentation](data/README.md)
 - [Validation and limitations](REVIEW-NOTES.md)
 
-## Reproduce locally
+## Implementation notes
 
-Place the three original CSV snapshots in `data/` as described in its README. From the repository root:
-
-```bash
-cd analysis
-Rscript install-packages.R
-Rscript CreatePBIfiles.R
-Rscript -e 'rmarkdown::render("lottery-analysis.Rmd")'
-quarto render lottery-probability.qmd
-```
-
-The R Markdown analysis and the longer preparation script generate overlapping exports with different schemas; use the longer script as the starting point for Power BI and keep its exports separate from the R Markdown outputs if both are needed. The original PBIX may require updating local source paths in Power Query. Power BI Desktop on Windows is required to open and refresh the report. The Quarto case study uses static original figures and does not execute R.
+The R scripts produce overlapping exports with different schemas. The original Power BI report may reference local source paths; its refresh has not been independently verified. The Quarto article presents saved figures rather than executing R.
 
 ## Responsible interpretation
 
 Historical frequency, parity, overlap and range describe observed outcomes; they do not establish a betting advantage. Near-zero correlations are not proof of independence. Results reflect historical snapshots, not current game rules.
+
+## Author
+
+Sierra Horton · [Professional portfolio](https://svhorton27.github.io/github-portfolio/) · [LinkedIn](https://www.linkedin.com/in/sierravhorton)
