@@ -1,0 +1,127 @@
+---
+title: "Can Past Lottery Results Predict the Future?"
+subtitle: "Distinguishing statistical patterns from predictive evidence with R and Power BI"
+author: "Sierra Horton"
+date: 2026-07-23
+format:
+  html:
+    theme: cosmo
+    toc: true
+    embed-resources: true
+    css: lottery-article.css
+    code-copy: true
+execute:
+  enabled: false
+---
+
+[← Back to project documentation](../README.md)
+
+## Overview
+
+Patterns are easy to recognize in historical data, but recognizing a pattern is not the same as predicting a future outcome. I explored historical lottery drawings to investigate whether frequently drawn numbers remained frequent in a later period, and whether familiar patterns could be explained by the structure of random draws.
+
+I used R to standardize three datasets, construct analytical tables, compare observed frequencies with theoretical expectations, and prepare data for a six-visual Power BI infographic. The objective was to communicate statistical reasoning to a nontechnical audience without implying that historical patterns provide a betting advantage.
+
+## Key findings
+
+::: {.finding-grid}
+::: {.finding}
+**17,472**
+
+Historical drawings in the three source datasets.
+:::
+::: {.finding}
+**3,843**
+
+Drawings in the consistent-rule frequency comparison.
+:::
+::: {.finding}
+**Near zero**
+
+Earlier-to-later Pearson correlations across all three games.
+:::
+:::
+
+## Data and methodology
+
+The original datasets were obtained from New York State Open Data and extend through April 2024. I imported number strings as text, separated regular and bonus balls, standardized dates, and constructed both drawing-level and number-level tables. Validation checked dates, duplicate game/date combinations, number counts and eligible pools. For frequency comparisons I restricted the analysis to October 31, 2017 through April 2024, when each game's regular-number pool was consistent within the study period.
+
+| Game | All drawings | Comparison drawings | Regular pool | Expected appearance rate |
+|---|---:|---:|---:|---:|
+| Mega Millions | 2,285 | 675 | 70 | 7.14% |
+| Powerball | 1,617 | 811 | 69 | 7.25% |
+| Pick 10 | 13,570 | 2,357 | 80 | 25.00% |
+
+The expected appearance rate for a particular regular number in a fair drawing is the number selected divided by the eligible pool size. Rates rather than raw counts make comparisons across periods more meaningful. Bonus balls are excluded from regular-number frequency comparisons.
+
+<details><summary>Show R code: earlier-to-later comparison</summary>
+
+```r
+early_later_correlation <- early_later_frequency %>%
+  group_by(game) %>%
+  summarise(
+    numbers_compared = n(),
+    pearson_correlation = cor(
+      earlier_appearance_rate,
+      later_appearance_rate,
+      use = "complete.obs"
+    ),
+    .groups = "drop"
+  )
+```
+
+</details>
+
+## Do historical frequencies persist?
+
+I split the consistent-rule period at March 1, 2021 and calculated the appearance rate for every eligible regular number separately in each period. Including all eligible numbers prevents zero-frequency candidates from being dropped.
+
+![Original Power BI case study: observed frequencies and earlier-to-later scatterplot.](lottery-figures/frequency-case-study.png)
+
+| Game | Pearson correlation |
+|---|---:|
+| Mega Millions | −0.0475 |
+| Pick 10 | −0.0259 |
+| Powerball | 0.0732 |
+
+All three correlations are close to zero. The earlier period's frequency rankings offer little evidence of persistent frequency differences in the later period. This descriptive comparison is not a formal proof of randomness or a comprehensive test of every possible predictive model.
+
+## Comparing observed and expected frequencies
+
+![Original Power BI small multiples showing observed-to-expected appearance ratios.](lottery-figures/observed-expected.png)
+
+Pick 10 has more drawings and selects more regular numbers per drawing. Its observed-to-expected ratios are consequently less variable in this sample. Under independent fair drawings, relative sampling variability decreases with more opportunities to observe a number; the comparison illustrates why sample size and game design matter when interpreting apparent deviations.
+
+## Randomness can produce recognizable patterns
+
+The following visuals examine drawing-level patterns from the original infographic. Unlike the frequency analysis, the drawing-level source table spans the full historical coverage, including changes in game rules. The first drawing of each game has no preceding drawing and is excluded from repeat calculations.
+
+![Original Power BI chart showing overlap between consecutive drawings.](lottery-figures/repeat.png)
+
+Approximately 35% of Mega Millions and Powerball drawings shared at least one regular number with the preceding drawing. Repetition is compatible with independent draws; prior appearance does not itself change a number's probability in a fair drawing.
+
+![Original Power BI chart showing odd/even composition.](lottery-figures/odd-even.png)
+
+Groups of outcomes can have different probabilities because they contain different numbers of possible combinations. A common group does not make any specific valid combination more likely than another under the same fair-draw rules.
+
+![Original Power BI density plot of the range of regular numbers.](lottery-figures/spread.png)
+
+The distribution of the range between the smallest and largest regular number illustrates the same distinction between a pattern class and a specific outcome.
+
+## From analysis to visual storytelling
+
+I designed the infographic as a continuous narrative for readers without a statistical background. It starts with a familiar question, tests frequency persistence using a single game, expands the comparison across games, and addresses misconceptions about random patterns. Declarative chart titles, reference lines and consistent colors guide interpretation. The analytical workflow prepares separate drawing-level, number-level, frequency and correlation tables for Power BI.
+
+[View the original Power BI infographic (PDF)](lottery-figures/infographic.pdf)
+
+![Complete original Power BI infographic.](lottery-figures/infographic.png)
+
+## Limitations and responsible interpretation
+
+The dataset is historical, not a description of current game rules. The frequency analysis compares one pair of periods and uses descriptive Pearson correlations, not a predictive model or an audit of draw fairness. Historical drawing-level patterns can also reflect changes in eligible pools. No finding should be interpreted as a method for improving winning odds. The supplied Power BI infographic is preserved as originally exported; its report filters and refresh behavior have not been independently tested.
+
+## Data source
+
+New York State Open Data: Lottery Mega Millions Winning Numbers Beginning 2002; Lottery Pick 10 Winning Numbers Beginning 1987; Lottery Powerball Winning Numbers Beginning 2010. Class-provided snapshots through April 2024.
+
+Original analysis: R, tidyverse, janitor and lubridate; visual storytelling: Power BI. The selected code is displayed for transparency, not executed during article rendering.

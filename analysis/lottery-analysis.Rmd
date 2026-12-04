@@ -1,0 +1,627 @@
+---
+title: "Lottery Numbers: Data Preparation and Analysis"
+author: "Sierra Horton"
+date: "`r format(Sys.Date(), '%B %d, %Y')`"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE,
+  warning = FALSE,
+  message = FALSE
+)
+```
+
+# Purpose
+
+This analysis prepares three class-provided lottery datasets for the Power BI
+infographic **Can Past Lottery Results Predict the Future?** The analysis
+examines whether historically frequent numbers remained frequent and explores
+recognizable patterns such as repeated numbers, odd/even combinations, and
+the distance between the lowest and highest number in a drawing.
+
+The source files were originally obtained from New York State Open Data:
+
+- *Lottery Mega Millions Winning Numbers Beginning 2002*
+- *Lottery Pick 10 Winning Numbers Beginning 1987*
+- *Lottery Powerball Winning Numbers Beginning 2010*
+
+The supplied files contain results through April 2024.
+
+# Load Packages and Source Data
+
+```{r load-data}
+library(tidyverse)
+library(janitor)
+library(lubridate)
+input_dir <- "../data"
+
+
+
+output_dir <- file.path(getwd(), "lottery_rmd_data")
+dir.create(output_dir, showWarnings = FALSE)
+
+# Locate each file even if the downloaded name contains "(1)".
+find_lottery_file <- function(file_pattern) {
+  matches <- list.files(
+    path = input_dir,
+    pattern = file_pattern,
+    full.names = TRUE,
+    ignore.case = TRUE
+  )
+
+  if (length(matches) == 0) {
+    stop(paste("No source file found matching:", file_pattern))
+  }
+
+  if (length(matches) > 1) {
+    matches <- matches[which.max(file.info(matches)$mtime)]
+  }
+
+  matches
+}
+
+mega_file <- find_lottery_file(
+  "^Lottery_Mega_Millions_Winning_Numbers.*\\.csv$"
+)
+
+pick10_file <- find_lottery_file(
+  "^Lottery_Pick_10_Winning_Numbers.*\\.csv$"
+)
+
+powerball_file <- find_lottery_file(
+  "^Lottery_Powerball_Winning_Numbers.*\\.csv$"
+)
+
+# Import as text first so the original number strings are preserved.
+mega_raw <- read_csv(
+  mega_file,
+  col_types = cols(.default = col_character())
+) %>%
+  clean_names()
+
+pick10_raw <- read_csv(
+  pick10_file,
+  col_types = cols(.default = col_character())
+) %>%
+  clean_names()
+
+powerball_raw <- read_csv(
+  powerball_file,
+  col_types = cols(.default = col_character())
+) %>%
+  clean_names()
+```
+
+# Clean and Standardize the Three Games
+
+The files store their winning numbers differently. Mega Millions supplies the
+Mega Ball separately, Powerball stores all six values together, and Pick 10
+contains 20 regular numbers without a bonus ball. The following code converts
+the number strings into integer vectors and creates the same fields for all
+three games.
+
+```{r clean-data}
+parse_numbers <- function(number_text) {
+  number_text %>%
+    str_squish() %>%
+    str_split("\\s+") %>%
+    pluck(1) %>%
+    as.integer()
+}
+
+mega <- mega_raw %>%
+  transmute(
+    game = "Mega Millions",
+    draw_date = mdy(draw_date),
+    draw_id = paste0("MegaMillions_", format(draw_date, "%Y%m%d")),
+    winning_numbers_original = winning_numbers,
+    regular_numbers = map(winning_numbers, parse_numbers),
+    bonus_number = as.integer(mega_ball),
+    multiplier = suppressWarnings(as.numeric(multiplier)),
+    regular_pool_max = case_when(
+      draw_date < ymd("2005-06-24") ~ 52L,
+      draw_date < ymd("2013-10-22") ~ 56L,
+      draw_date < ymd("2017-10-31") ~ 75L,
+      TRUE ~ 70L
+    ),
+    regular_number_count = 5L
+  )
+
+powerball <- powerball_raw %>%
+  mutate(
+    parsed_numbers = map(winning_numbers, parse_numbers)
+  ) %>%
+  transmute(
+    game = "Powerball",
+    draw_date = mdy(draw_date),
+    draw_id = paste0("Powerball_", format(draw_date, "%Y%m%d")),
+    winning_numbers_original = winning_numbers,
+    regular_numbers = map(parsed_numbers, \(x) x[1:5]),
+    bonus_number = map_int(parsed_numbers, \(x) x[6]),
+    multiplier = suppressWarnings(as.numeric(multiplier)),
+    regular_pool_max = if_else(
+      draw_date < ymd("2015-10-07"),
+      59L,
+      69L
+    ),
+    regular_number_count = 5L
+  )
+
+pick10 <- pick10_raw %>%
+  transmute(
+    game = "Pick 10",
+    draw_date = mdy(draw_date),
+    draw_id = paste0("Pick10_", format(draw_date, "%Y%m%d")),
+    winning_numbers_original = winning_numbers,
+    regular_numbers = map(winning_numbers, parse_numbers),
+    bonus_number = NA_integer_,
+    multiplier = NA_real_,
+    regular_pool_max = 80L,
+    regular_number_count = 20L
+  )
+
+draws <- bind_rows(
+  mega,
+  pick10,
+  powerball
+) %>%
+  arrange(game, draw_date)
+```
+
+# Validate the Cleaned Data
+
+The data were checked for missing dates, duplicate game/date combinations,
+incorrect quantities of regular numbers, and numbers outside each game's
+eligible pool.
+
+```{r validate-data}
+if (any(is.na(draws$draw_date))) {
+  stop("At least one draw date could not be converted.")
+}
+
+duplicate_draws <- draws %>%
+  count(game, draw_date) %>%
+  filter(n > 1)
+
+if (nrow(duplicate_draws) > 0) {
+  print(duplicate_draws)
+  stop("Duplicate game and draw-date combinations were found.")
+}
+
+invalid_counts <- draws %>%
+  mutate(parsed_count = map_int(regular_numbers, length)) %>%
+  filter(parsed_count != regular_number_count)
+
+if (nrow(invalid_counts) > 0) {
+  print(invalid_counts)
+  stop("At least one drawing has an unexpected number count.")
+}
+
+invalid_regular_numbers <- draws %>%
+  select(
+    draw_id,
+    game,
+    draw_date,
+    regular_pool_max,
+    regular_numbers
+  ) %>%
+  unnest_longer(
+    regular_numbers,
+    values_to = "number"
+  ) %>%
+  filter(
+    number < 1 |
+      number > regular_pool_max
+  )
+
+if (nrow(invalid_regular_numbers) > 0) {
+  print(invalid_regular_numbers)
+  stop("At least one number is outside its game's number pool.")
+}
+```
+
+# Create Drawing-Level Measures
+
+For each drawing, I calculated:
+
+- The number and share of odd regular numbers
+- The lowest and highest regular number
+- The gap between the lowest and highest number
+- The number of regular values shared with the preceding drawing
+
+The first drawing for each game has no preceding drawing, so its repeat count
+is missing.
+
+```{r draw-level}
+draw_level <- draws %>%
+  group_by(game) %>%
+  mutate(
+    previous_regular_numbers = lag(regular_numbers)
+  ) %>%
+  ungroup() %>%
+  mutate(
+    year = year(draw_date),
+    regular_number_sum = map_int(regular_numbers, sum),
+    odd_count = map_int(
+      regular_numbers,
+      \(x) sum(x %% 2 == 1)
+    ),
+    even_count = regular_number_count - odd_count,
+    odd_share = odd_count / regular_number_count,
+    minimum_number = map_int(regular_numbers, min),
+    maximum_number = map_int(regular_numbers, max),
+    number_range = maximum_number - minimum_number,
+    repeated_from_previous = map2_int(
+      regular_numbers,
+      previous_regular_numbers,
+      \(current, previous) {
+        if (is.null(previous) || length(previous) == 0) {
+          return(NA_integer_)
+        }
+
+        length(intersect(current, previous))
+      }
+    )
+  )
+
+# Remove list columns before exporting to Power BI.
+draw_level_export <- draw_level %>%
+  select(
+    draw_id,
+    game,
+    draw_date,
+    year,
+    winning_numbers_original,
+    bonus_number,
+    multiplier,
+    regular_pool_max,
+    regular_number_count,
+    regular_number_sum,
+    odd_count,
+    even_count,
+    odd_share,
+    minimum_number,
+    maximum_number,
+    number_range,
+    repeated_from_previous
+  )
+```
+
+# Create the Regular-Number-Level Table
+
+Regular and bonus balls come from different pools. Bonus balls were therefore
+excluded from the number-frequency comparisons used in the infographic.
+
+```{r number-level}
+number_level <- draws %>%
+  select(
+    draw_id,
+    game,
+    draw_date,
+    regular_pool_max,
+    regular_numbers
+  ) %>%
+  unnest_longer(
+    regular_numbers,
+    values_to = "number",
+    indices_to = "ball_position"
+  ) %>%
+  transmute(
+    draw_id,
+    game,
+    draw_date,
+    year = year(draw_date),
+    ball_type = "Regular",
+    ball_position,
+    number = as.integer(number),
+    pool_max = regular_pool_max
+  )
+```
+
+# Limit Frequency Analysis to a Consistent Period
+
+Number-frequency comparisons use October 31, 2017 through April 2024. During
+this period, Mega Millions used regular numbers 1-70, Powerball used 1-69, and
+Pick 10 used 1-80.
+
+```{r consistent-period}
+analysis_start <- ymd("2017-10-31")
+later_period_start <- ymd("2021-03-01")
+
+game_rules <- tribble(
+  ~game,           ~pool_max, ~numbers_selected,
+  "Mega Millions", 70L,       5L,
+  "Pick 10",       80L,       20L,
+  "Powerball",     69L,       5L
+)
+
+consistent_numbers <- number_level %>%
+  filter(draw_date >= analysis_start) %>%
+  select(
+    draw_id,
+    game,
+    draw_date,
+    number
+  )
+
+draw_scope <- consistent_numbers %>%
+  distinct(
+    game,
+    draw_id,
+    draw_date
+  )
+
+analysis_scope <- draw_scope %>%
+  group_by(game) %>%
+  summarise(
+    analysis_start_date = min(draw_date),
+    analysis_end_date = max(draw_date),
+    total_drawings = n(),
+    .groups = "drop"
+  ) %>%
+  left_join(
+    game_rules,
+    by = "game"
+  ) %>%
+  mutate(
+    expected_appearance_rate =
+      numbers_selected / pool_max
+  )
+
+# Create all eligible number values for every game.
+number_candidates <- game_rules %>%
+  mutate(
+    number = map(pool_max, seq_len)
+  ) %>%
+  unnest(number)
+
+analysis_scope
+```
+
+# Compare Observed Frequency With Expectation
+
+The appearance rate is the percentage of drawing dates in which a number was
+selected. The expected appearance rate is based on the game's rules: 5/70 for
+Mega Millions, 5/69 for Powerball, and 20/80 for Pick 10.
+
+```{r frequency-analysis}
+appearance_counts <- consistent_numbers %>%
+  count(
+    game,
+    number,
+    name = "appearance_count"
+  )
+
+consistent_period_summary <- number_candidates %>%
+  left_join(
+    analysis_scope,
+    by = c(
+      "game",
+      "pool_max",
+      "numbers_selected"
+    )
+  ) %>%
+  left_join(
+    appearance_counts,
+    by = c(
+      "game",
+      "number"
+    )
+  ) %>%
+  mutate(
+    appearance_count = replace_na(
+      appearance_count,
+      0L
+    ),
+    appearance_rate =
+      appearance_count / total_drawings,
+    expected_appearances =
+      total_drawings * expected_appearance_rate,
+    observed_to_expected =
+      appearance_count / expected_appearances,
+    rate_difference_from_expected =
+      appearance_rate - expected_appearance_rate,
+    absolute_rate_difference =
+      abs(rate_difference_from_expected)
+  ) %>%
+  group_by(game) %>%
+  mutate(
+    most_common_rank =
+      min_rank(desc(appearance_count)),
+    least_common_rank =
+      min_rank(appearance_count),
+    frequency_group = case_when(
+      most_common_rank <= 5 ~ "\"Hot\" Numbers",
+      least_common_rank <= 5 ~ "\"Cold\" Numbers",
+      TRUE ~ "Other Numbers"
+    )
+  ) %>%
+  ungroup() %>%
+  arrange(game, number)
+
+consistent_period_summary %>%
+  group_by(game) %>%
+  summarise(
+    most_frequent_number =
+      number[which.max(appearance_count)],
+    highest_rate =
+      max(appearance_rate),
+    least_frequent_number =
+      number[which.min(appearance_count)],
+    lowest_rate =
+      min(appearance_rate),
+    expected_rate =
+      first(expected_appearance_rate),
+    .groups = "drop"
+  )
+```
+
+# Compare Earlier and Later Frequencies
+
+The consistent period was divided into an earlier period and a later period.
+Rates were used instead of raw counts because the periods contain different
+numbers of drawings.
+
+```{r earlier-later-analysis}
+period_draw_counts <- draw_scope %>%
+  mutate(
+    period = if_else(
+      draw_date < later_period_start,
+      "earlier",
+      "later"
+    )
+  ) %>%
+  count(
+    game,
+    period,
+    name = "drawings"
+  ) %>%
+  pivot_wider(
+    names_from = period,
+    values_from = drawings,
+    names_glue = "{period}_drawings"
+  )
+
+period_appearance_counts <- consistent_numbers %>%
+  mutate(
+    period = if_else(
+      draw_date < later_period_start,
+      "earlier",
+      "later"
+    )
+  ) %>%
+  count(
+    game,
+    number,
+    period,
+    name = "appearances"
+  ) %>%
+  pivot_wider(
+    names_from = period,
+    values_from = appearances,
+    names_glue = "{period}_appearances",
+    values_fill = 0
+  )
+
+early_later_frequency <- number_candidates %>%
+  left_join(
+    period_draw_counts,
+    by = "game"
+  ) %>%
+  left_join(
+    period_appearance_counts,
+    by = c(
+      "game",
+      "number"
+    )
+  ) %>%
+  mutate(
+    earlier_appearances =
+      replace_na(earlier_appearances, 0L),
+    later_appearances =
+      replace_na(later_appearances, 0L),
+    earlier_appearance_rate =
+      earlier_appearances / earlier_drawings,
+    later_appearance_rate =
+      later_appearances / later_drawings,
+    expected_appearance_rate =
+      numbers_selected / pool_max
+  ) %>%
+  group_by(game) %>%
+  mutate(
+    earlier_rank =
+      min_rank(desc(earlier_appearance_rate)),
+    was_earlier_top_10 =
+      earlier_rank <= 10,
+    earlier_frequency_group = if_else(
+      was_earlier_top_10,
+      "Earlier \"Hot\" Numbers",
+      "All Other Numbers"
+    )
+  ) %>%
+  ungroup() %>%
+  arrange(game, number)
+
+early_later_correlation <- early_later_frequency %>%
+  group_by(game) %>%
+  summarise(
+    numbers_compared = n(),
+    pearson_correlation = cor(
+      earlier_appearance_rate,
+      later_appearance_rate,
+      use = "complete.obs"
+    ),
+    .groups = "drop"
+  )
+
+early_later_correlation
+```
+
+Correlations close to zero show that numbers drawn frequently in the earlier
+period did not consistently remain frequent in the later period. Historical
+"hot" numbers were therefore not useful predictions of later results.
+
+# Export the Power BI Tables
+
+```{r export-files}
+write_csv(
+  draw_level_export,
+  file.path(
+    output_dir,
+    "Lottery_Draw_Level.csv"
+  )
+)
+
+write_csv(
+  number_level,
+  file.path(
+    output_dir,
+    "Lottery_Number_Level.csv"
+  )
+)
+
+write_csv(
+  consistent_period_summary,
+  file.path(
+    output_dir,
+    "Lottery_Consistent_Period_Number_Summary.csv"
+  )
+)
+
+write_csv(
+  early_later_frequency,
+  file.path(
+    output_dir,
+    "Lottery_Early_Later_Frequency.csv"
+  )
+)
+
+write_csv(
+  early_later_correlation,
+  file.path(
+    output_dir,
+    "Lottery_Early_Later_Correlation.csv"
+  )
+)
+
+write_csv(
+  analysis_scope,
+  file.path(
+    output_dir,
+    "Lottery_Consistent_Period_Scope.csv"
+  )
+)
+
+cat("Power BI files saved to:", normalizePath(output_dir))
+```
+
+# Ethical Considerations
+
+The datasets contain public lottery results and no personal information. The
+main interpretive risk is presenting historical variation as evidence that
+certain numbers or patterns are more likely to win. To reduce this risk, the
+analysis discloses the date filter, separates bonus balls from regular
+numbers, compares observed frequencies with rule-based expectations, and
+treats historical frequency as descriptive rather than predictive.
